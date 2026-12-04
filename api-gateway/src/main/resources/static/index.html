@@ -1,0 +1,259 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Courier Tracking System</title>
+<style>
+  body{font-family:Arial,sans-serif;background:#f4f6f9;margin:0;color:#222}
+  header{background:#1f3a5f;color:#fff;padding:16px 24px}
+  main{max-width:1000px;margin:20px auto;padding:0 16px;display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:16px}
+  section{background:#fff;border-radius:8px;padding:16px;box-shadow:0 1px 4px rgba(0,0,0,.1)}
+  section.full{grid-column:1/-1}
+  h2{margin-top:0;font-size:18px}
+  input,select{width:100%;padding:8px;margin:4px 0;box-sizing:border-box;font-size:14px}
+  button{padding:8px;font-size:14px;background:#1f3a5f;color:#fff;border:0;border-radius:4px;cursor:pointer}
+  button:hover{background:#2c5282}
+  .wide{width:100%;margin:4px 0}
+  button.small{padding:4px 10px;font-size:12px;margin-right:4px}
+  button.danger{background:#b83232}
+  button.danger:hover{background:#962727}
+  pre{background:#f0f0f0;padding:8px;white-space:pre-wrap;font-size:12px;min-height:20px}
+  table{width:100%;border-collapse:collapse;font-size:14px}
+  th,td{text-align:left;padding:6px 8px;border-bottom:1px solid #e3e6ea}
+  th{background:#f0f3f7}
+  .timeline li{margin:8px 0}
+  .muted{color:#777;font-size:12px;font-weight:normal}
+  #msg{position:fixed;top:12px;right:12px;background:#1f3a5f;color:#fff;padding:10px 16px;border-radius:6px;display:none;max-width:360px;z-index:10}
+  #msg.err{background:#b83232}
+</style>
+</head>
+<body>
+<div id="msg"></div>
+<header><h1>📦 Courier Tracking System</h1></header>
+<main>
+  <section>
+    <h2>1. Register Customer</h2>
+    <input id="cName" placeholder="Name">
+    <input id="cEmail" placeholder="Email">
+    <input id="cPhone" placeholder="Phone">
+    <button class="wide" onclick="addCustomer()">Save Customer</button>
+    <pre id="out1"></pre>
+  </section>
+
+  <section>
+    <h2>2. Create Shipment</h2>
+    <input id="sCustomer" type="number" placeholder="Customer ID">
+    <input id="sDest" placeholder="Destination">
+    <button class="wide" onclick="addShipment()">Create Shipment</button>
+    <pre id="out2"></pre>
+  </section>
+
+  <section>
+    <h2>3. Update Status (courier staff)</h2>
+    <input id="uTrack" placeholder="Tracking number (e.g. CRR1A2B3C4D)">
+    <select id="uStatus">
+      <option>PICKED_UP</option><option>IN_TRANSIT</option>
+      <option>OUT_FOR_DELIVERY</option><option>DELIVERED</option>
+    </select>
+    <input id="uLoc" placeholder="Current location">
+    <button class="wide" onclick="addEvent()">Add Tracking Event</button>
+    <pre id="out3"></pre>
+  </section>
+
+  <section class="full">
+    <h2>4. Live Tracking <span class="muted" id="liveStatus"></span></h2>
+    <input id="trackNo" placeholder="Enter tracking number">
+    <button class="wide" onclick="startTracking()">Track (auto-refreshes every 3 seconds)</button>
+    <p id="trackInfo"></p>
+    <ul class="timeline" id="timeline"></ul>
+  </section>
+
+  <section class="full">
+    <h2>5. Customers <button class="small" onclick="loadCustomers()">Refresh</button></h2>
+    <table>
+      <thead><tr><th>ID</th><th>Name</th><th>Email</th><th>Phone</th><th>Actions</th></tr></thead>
+      <tbody id="custBody"></tbody>
+    </table>
+  </section>
+
+  <section class="full">
+    <h2>6. Shipments <button class="small" onclick="loadShipments()">Refresh</button></h2>
+    <table>
+      <thead><tr><th>ID</th><th>Tracking No.</th><th>Customer ID</th><th>Destination</th><th>Actions</th></tr></thead>
+      <tbody id="shipBody"></tbody>
+    </table>
+  </section>
+</main>
+
+<script>
+const $ = id => document.getElementById(id);
+
+function notify(text, isError) {
+  const m = $('msg');
+  m.textContent = text;
+  m.className = isError ? 'err' : '';
+  m.style.display = 'block';
+  clearTimeout(notify.t);
+  notify.t = setTimeout(() => m.style.display = 'none', 4000);
+}
+
+async function api(path, method = 'GET', body) {
+  const res = await fetch(path, {
+    method,
+    headers: {'Content-Type': 'application/json'},
+    body: body ? JSON.stringify(body) : undefined
+  });
+  const data = await res.json().catch(() => null);   // DELETE returns an empty body (204)
+  if (!res.ok) {
+    let msg = (data && data.message) || ('HTTP ' + res.status);
+    if (data && data.errors && data.errors.length) msg = data.errors.map(e => e.defaultMessage).join(', ');
+    throw new Error(msg);
+  }
+  return data;
+}
+
+function show(id, promise) {
+  return promise.then(d => { $(id).textContent = JSON.stringify(d, null, 2); refreshAll(); })
+                .catch(e => $(id).textContent = 'Error: ' + e.message);
+}
+
+function button(label, onClick, danger) {
+  const b = document.createElement('button');
+  b.textContent = label;
+  b.className = 'small' + (danger ? ' danger' : '');
+  b.onclick = onClick;
+  return b;
+}
+
+async function run(action, okMessage) {
+  try { await action(); notify(okMessage, false); }
+  catch (e) { notify('Error: ' + e.message, true); }
+  refreshAll();
+}
+
+// ---------- create ----------
+function addCustomer() {
+  show('out1', api('/api/customers', 'POST',
+    {name: $('cName').value, email: $('cEmail').value, phone: $('cPhone').value}));
+}
+function addShipment() {
+  show('out2', api('/api/shipments', 'POST',
+    {customerId: Number($('sCustomer').value), destination: $('sDest').value}));
+}
+function addEvent() {
+  show('out3', api('/api/tracking', 'POST',
+    {trackingNumber: $('uTrack').value.trim(), status: $('uStatus').value, location: $('uLoc').value}));
+}
+
+// ---------- customers: list / edit (PUT) / delete (DELETE) ----------
+async function loadCustomers() {
+  const tb = $('custBody');
+  try {
+    const list = await api('/api/customers');
+    tb.innerHTML = '';
+    list.forEach(c => {
+      const tr = document.createElement('tr');
+      [c.id, c.name, c.email, c.phone].forEach(v => {
+        const td = document.createElement('td'); td.textContent = v; tr.appendChild(td);
+      });
+      const act = document.createElement('td');
+      act.appendChild(button('Edit', () => editCustomer(c)));
+      act.appendChild(button('Delete', () => deleteCustomer(c), true));
+      tr.appendChild(act);
+      tb.appendChild(tr);
+    });
+  } catch (e) { notify('Could not load customers: ' + e.message, true); }
+}
+function editCustomer(c) {
+  const name = prompt('Name:', c.name); if (name === null) return;
+  const email = prompt('Email:', c.email); if (email === null) return;
+  const phone = prompt('Phone:', c.phone); if (phone === null) return;
+  run(() => api('/api/customers/' + c.id, 'PUT', {name, email, phone}), 'Customer updated');
+}
+function deleteCustomer(c) {
+  if (!confirm('Delete customer "' + c.name + '"?')) return;
+  run(() => api('/api/customers/' + c.id, 'DELETE'), 'Customer deleted');
+}
+
+// ---------- shipments: list / edit (PUT) / delete (DELETE) ----------
+async function loadShipments() {
+  const tb = $('shipBody');
+  try {
+    const list = await api('/api/shipments');
+    tb.innerHTML = '';
+    list.forEach(s => {
+      const tr = document.createElement('tr');
+      [s.id, s.trackingNumber, s.customerId, s.destination].forEach(v => {
+        const td = document.createElement('td'); td.textContent = v; tr.appendChild(td);
+      });
+      const act = document.createElement('td');
+      act.appendChild(button('Edit', () => editShipment(s)));
+      act.appendChild(button('Delete', () => deleteShipment(s), true));
+      tr.appendChild(act);
+      tb.appendChild(tr);
+    });
+  } catch (e) { notify('Could not load shipments: ' + e.message, true); }
+}
+function editShipment(s) {
+  const destination = prompt('New destination:', s.destination); if (destination === null) return;
+  run(() => api('/api/shipments/' + encodeURIComponent(s.trackingNumber), 'PUT', {destination}), 'Shipment updated');
+}
+function deleteShipment(s) {
+  if (!confirm('Delete shipment ' + s.trackingNumber + ' and all its tracking events?')) return;
+  run(() => api('/api/shipments/' + encodeURIComponent(s.trackingNumber), 'DELETE'), 'Shipment deleted');
+}
+
+// ---------- tracking events: edit (PUT) / delete (DELETE) ----------
+function editEvent(e) {
+  const status = prompt('Status (CREATED, PICKED_UP, IN_TRANSIT, OUT_FOR_DELIVERY, DELIVERED):', e.status);
+  if (status === null) return;
+  const location = prompt('Location:', e.location); if (location === null) return;
+  run(() => api('/api/tracking/' + e.id, 'PUT', {status: status.trim().toUpperCase(), location}), 'Event updated');
+}
+function deleteEvent(e) {
+  if (!confirm('Delete event "' + e.status + ' - ' + e.location + '"?')) return;
+  run(() => api('/api/tracking/' + e.id, 'DELETE'), 'Event deleted');
+}
+
+// ---------- live tracking ----------
+let timer = null, lastSig = '';
+async function track() {
+  const tn = $('trackNo').value.trim();
+  if (!tn) return;
+  try {
+    const d = await api('/api/shipments/' + encodeURIComponent(tn) + '/details');
+    $('trackInfo').textContent =
+      `Customer: ${d.customer.name} (${d.customer.phone})  →  Destination: ${d.shipment.destination}`;
+    const sig = JSON.stringify(d);
+    if (sig !== lastSig) {            // only redraw when something changed
+      lastSig = sig;
+      const ul = $('timeline');
+      ul.innerHTML = '';
+      d.events.forEach(e => {
+        const li = document.createElement('li');
+        li.appendChild(document.createTextNode(`${e.status} — ${e.location}  `));
+        li.appendChild(button('Edit', () => editEvent(e)));
+        li.appendChild(button('Delete', () => deleteEvent(e), true));
+        ul.appendChild(li);
+      });
+    }
+    $('liveStatus').textContent = '(last updated ' + new Date().toLocaleTimeString() + ')';
+  } catch (e) {
+    lastSig = '';
+    $('timeline').innerHTML = '';
+    $('trackInfo').textContent = 'Error: ' + e.message;
+  }
+}
+function startTracking() {
+  clearInterval(timer);
+  lastSig = '';
+  track();
+  timer = setInterval(track, 3000);
+}
+
+function refreshAll() { loadCustomers(); loadShipments(); track(); }
+refreshAll();
+</script>
+</body>
+</html>

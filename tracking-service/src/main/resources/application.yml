@@ -1,0 +1,26 @@
+server:
+  port: 8083
+  error:
+    include-message: always
+    include-binding-errors: always
+
+spring:
+  application:
+    name: tracking-service
+  # Each microservice owns its own MySQL database (created automatically if missing)
+  datasource:
+    url: jdbc:mysql://localhost:3306/trackingdb?createDatabaseIfNotExist=true&useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=UTC
+    username: ${DB_USERNAME:root}       # override with environment variables if you like
+    password: ${DB_PASSWORD:root}       # <-- change to YOUR MySQL root password
+    driver-class-name: com.mysql.cj.jdbc.Driver
+  jpa:
+    hibernate:
+      ddl-auto: update                   # tables are created automatically
+    show-sql: true
+
+eureka:
+  client:
+    service-url:
+      defaultZone: http://localhost:8761/eureka/
+  instance:
+    prefer-ip-address: true

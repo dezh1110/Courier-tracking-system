@@ -1,0 +1,31 @@
+server:
+  port: 8080
+
+spring:
+  application:
+    name: api-gateway
+  cloud:
+    gateway:
+      routes:
+        # If the request path is /api/customers/**  -> send it to customer-service (port 8081)
+        - id: customer-service
+          uri: lb://CUSTOMER-SERVICE          # looked up in Eureka. Without Eureka: http://localhost:8081
+          predicates:
+            - Path=/api/customers/**
+
+        # If the request path is /api/shipments/**  -> send it to shipment-service (port 8082)
+        - id: shipment-service
+          uri: lb://SHIPMENT-SERVICE          # Without Eureka: http://localhost:8082
+          predicates:
+            - Path=/api/shipments/**
+
+        # If the request path is /api/tracking/**   -> send it to tracking-service (port 8083)
+        - id: tracking-service
+          uri: lb://TRACKING-SERVICE          # Without Eureka: http://localhost:8083
+          predicates:
+            - Path=/api/tracking/**
+
+eureka:
+  client:
+    service-url:
+      defaultZone: http://localhost:8761/eureka/
